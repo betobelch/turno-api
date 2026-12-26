@@ -1,0 +1,885 @@
+openapi: 3.1.0
+info:
+  title: Turno API
+  version: 2.0.0
+  license: { name: MIT, identifier: MIT }
+  description: |
+    Contrato da API do Turno. Dois lados o seguem: o simulador em `src/app/core/mock`, que roda
+    no navegador, e a Turno API, em Java. Os dois respondem às mesmas telas.
+
+    `x-so-no` marca o que só um dos lados tem.
+
+    Todo erro leva um `code` estável. O servidor real o envia em um ProblemDetail (RFC 9457).
+
+    Datas são dias de calendário (`AAAA-MM-DD`) e horas são `HH:MM`, sem fuso. Semanas começam
+    na segunda-feira. O servidor confere perfil, situação da semana e regras: a interface não é
+    a única barreira.
+servers:
+  - url: /api
+security:
+  - session: []
+tags:
+  - { name: Sessão, description: Entrada e tokens }
+  - { name: Cadastros, description: 'Unidades, setores, postos, funcionários, turnos e cobertura' }
+  - { name: Escala, description: 'Turnos atribuídos e situação das semanas' }
+  - { name: Trocas, description: 'Pedidos entre funcionários e aprovação' }
+  - { name: Painel e relatórios, description: 'Só no servidor: o front-end calcula os dele' }
+  - { name: Histórico, description: 'Registro de alterações' }
+paths:
+  /auth/accounts:
+    get:
+      tags: [Sessão]
+      operationId: listDemoAccounts
+      x-so-no: simulador
+      summary: Contas de demonstração
+      description: Só existe no simulador.
+      security: []
+      responses:
+        '200':
+          {
+            description: Contas,
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: '#/components/schemas/DemoAccount' } } },
+              },
+          }
+        '503': { $ref: '#/components/responses/Error' }
+  /auth/login:
+    post:
+      tags: [Sessão]
+      operationId: login
+      summary: Entra com e-mail e senha
+      security: []
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/Credentials' } } }
+      responses:
+        '200':
+          description: Sessão aberta
+          content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/refresh:
+    post:
+      tags: [Sessão]
+      operationId: refreshSession
+      summary: Troca o token de renovação por um novo par de tokens
+      description: |
+        Cada token de renovação vale uma vez. Reutilizar um já trocado encerra a sessão inteira.
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/Refresh' }
+      responses:
+        '200':
+          description: Sessão renovada
+          content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } }
+        '401': { $ref: '#/components/responses/Error' }
+  /auth/logout:
+    post:
+      tags: [Sessão]
+      operationId: logout
+      summary: Encerra a sessão e invalida o token de renovação
+      security: []
+      requestBody: { $ref: '#/components/requestBodies/Refresh' }
+      responses:
+        '200': { description: Encerrada }
+  /auth/me:
+    get:
+      tags: [Sessão]
+      operationId: getSession
+      summary: Quem está na sessão
+      responses:
+        '200':
+          {
+            description: Usuário,
+            content: { application/json: { schema: { $ref: '#/components/schemas/SessionUser' } } },
+          }
+        '401': { $ref: '#/components/responses/Error' }
+  /demo/reset:
+    post:
+      tags: [Sessão]
+      operationId: resetDemo
+      x-so-no: simulador
+      summary: Recria os dados de demonstração
+      description: Só existe no simulador. Um servidor real não precisa dela.
+      security: []
+      responses:
+        '200': { description: Dados recriados }
+        '503': { $ref: '#/components/responses/Error' }
+  /catalog:
+    get:
+      tags: [Cadastros]
+      operationId: getCatalog
+      summary: Todos os cadastros de uma vez
+      description: O funcionário recebe só o próprio setor, e dos colegas apenas nome, cargo, setor e posto. O gestor recebe os funcionários e a cobertura dos próprios setores.
+      responses:
+        '200':
+          {
+            description: Cadastros,
+            content: { application/json: { schema: { $ref: '#/components/schemas/Catalog' } } },
+          }
+        '401': { $ref: '#/components/responses/Error' }
+  /{collection}:
+    parameters: [{ $ref: '#/components/parameters/Collection' }]
+    get:
+      tags: [Cadastros]
+      operationId: listRecords
+      summary: Lista com filtros, ordenação e paginação
+      description: |
+        O corpo é um array e o total vai no cabeçalho `X-Total-Count`. Cada cadastro usa os filtros
+        que fazem sentido para ele. `q` procura no nome (e no cargo), sem diferenciar acentos. O
+        gestor só recebe funcionários e cobertura dos próprios setores.
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: unitId, in: query, schema: { type: string } }
+        - { name: sectorId, in: query, schema: { type: string } }
+        - { name: postId, in: query, schema: { type: string } }
+        - { name: shiftId, in: query, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - {
+            name: size,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 100 },
+          }
+        - name: sort
+          in: query
+          description: Campo e direção, como `name,desc`
+          schema: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: Uma página
+          headers: { X-Total-Count: { schema: { type: integer } } }
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Record' } }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Cadastros]
+      operationId: createRecord
+      summary: Cria um cadastro (administrador)
+      requestBody: { $ref: '#/components/requestBodies/Record' }
+      responses:
+        '200': { $ref: '#/components/responses/Record' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /{collection}/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Collection'
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Cadastros]
+      operationId: getRecord
+      summary: Um cadastro
+      responses:
+        '200': { $ref: '#/components/responses/Record' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+    put:
+      tags: [Cadastros]
+      operationId: updateRecord
+      summary: Substitui um cadastro (administrador)
+      requestBody: { $ref: '#/components/requestBodies/Record' }
+      responses:
+        '200': { $ref: '#/components/responses/Record' }
+        '404': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+    delete:
+      tags: [Cadastros]
+      operationId: deleteRecord
+      summary: Exclui um cadastro que não esteja em uso (administrador)
+      responses:
+        '200': { description: Excluído }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+  /units/{id}/rules:
+    parameters: [{ $ref: '#/components/parameters/Id' }]
+    put:
+      tags: [Cadastros]
+      operationId: saveRules
+      summary: Substitui as regras da unidade (administrador)
+      requestBody:
+        required: true
+        content:
+          {
+            application/json:
+              { schema: { type: array, items: { $ref: '#/components/schemas/RuleSetting' } } },
+          }
+      responses:
+        '200':
+          {
+            description: Regras gravadas,
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: '#/components/schemas/RuleSetting' } } },
+              },
+          }
+        '404': { $ref: '#/components/responses/Error' }
+  /schedule:
+    get:
+      tags: [Escala]
+      operationId: getSchedule
+      summary: Turnos e situação das semanas em um período
+      description: Gestor e funcionário recebem só o próprio setor. O funcionário não recebe rascunhos.
+      parameters:
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: unitId, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Escala. Semana sem registro é rascunho.
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/ScheduleResponse' } }
+        '401': { $ref: '#/components/responses/Error' }
+  /schedule/changes:
+    post:
+      tags: [Escala]
+      operationId: changeSchedule
+      summary: Grava e remove turnos em uma operação só
+      description: |
+        O id de um turno novo é criado por quem chama, o que torna a operação repetível sem
+        duplicar. `weeks` traz a versão que a pessoa estava vendo de cada semana tocada: se outra
+        pessoa gravou nesse meio-tempo, a resposta é `version_conflict` e nada muda.
+
+        Toda mudança passa pelo motor de regras. Em rascunho, um bloqueio é gravado e devolvido em
+        `violations`. Em semana publicada, ele é recusado (`has_blocks`).
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ChangeSet' } } }
+      responses:
+        '200':
+          description: Gravado, com a versão nova de cada semana
+          content: { application/json: { schema: { $ref: '#/components/schemas/ChangeResult' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /schedule/validate:
+    post:
+      tags: [Escala]
+      operationId: validateChange
+      summary: Confere uma mudança com as regras, sem gravar
+      description: Devolve só o que a mudança causaria ou pioraria. É o que o quadro usa durante o arraste.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ChangePreview' } } }
+      responses:
+        '200':
+          description: Resultado
+          content: { application/json: { schema: { $ref: '#/components/schemas/ChangeCheck' } } }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /schedule/issues:
+    get:
+      tags: [Escala]
+      operationId: listIssues
+      x-so-no: servidor
+      summary: Pendências da semana de um setor
+      parameters: &setorESemana
+        - { name: sectorId, in: query, required: true, schema: { type: string } }
+        - {
+            name: weekStart,
+            in: query,
+            required: true,
+            schema: { $ref: '#/components/schemas/Date' },
+          }
+      responses:
+        '200':
+          description: Todas as violações, em ordem de data
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Violation' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /schedule/coverage:
+    get:
+      tags: [Escala]
+      operationId: getCoverage
+      x-so-no: servidor
+      summary: Escalados contra necessários, por dia e turno
+      parameters: *setorESemana
+      responses:
+        '200':
+          description: Os sete dias da semana
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/DayCoverage' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /schedule/publish:
+    post:
+      tags: [Escala]
+      operationId: publishWeek
+      summary: Publica rascunhos sem bloqueios
+      requestBody: { $ref: '#/components/requestBodies/Week' }
+      responses:
+        '200':
+          description: Publicada
+          content: { application/json: { schema: { $ref: '#/components/schemas/WeeksResult' } } }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /schedule/close:
+    post:
+      tags: [Escala]
+      operationId: closeWeek
+      summary: Fecha semanas publicadas, sem volta
+      requestBody: { $ref: '#/components/requestBodies/Week' }
+      responses:
+        '200':
+          description: Fechada
+          content: { application/json: { schema: { $ref: '#/components/schemas/WeeksResult' } } }
+        '409': { $ref: '#/components/responses/Error' }
+  /swaps:
+    get:
+      tags: [Trocas]
+      operationId: listSwaps
+      summary: Pedidos que a pessoa pode ver
+      responses:
+        '200':
+          {
+            description: Pedidos,
+            content:
+              {
+                application/json:
+                  { schema: { type: array, items: { $ref: '#/components/schemas/SwapRequest' } } },
+              },
+          }
+        '401': { $ref: '#/components/responses/Error' }
+    post:
+      tags: [Trocas]
+      operationId: requestSwap
+      summary: Pede troca ou oferece um turno próprio (funcionário)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NewSwap' }
+      responses:
+        '200':
+          {
+            description: Pedido criado,
+            content: { application/json: { schema: { $ref: '#/components/schemas/SwapRequest' } } },
+          }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /swaps/{id}/{action}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - {
+          name: action,
+          in: path,
+          required: true,
+          schema: { enum: [accept, decline, cancel, approve, reject] },
+        }
+    post:
+      tags: [Trocas]
+      operationId: actOnSwap
+      summary: Responde a um pedido
+      description: |
+        `accept` e `decline` são do colega, `cancel` de quem pediu, `approve` e `reject` do
+        gestor. Ação que não cabe na situação do pedido é recusada
+        com `swap_transition`. A aprovação confere as regras das duas pessoas e muda a escala.
+      responses:
+        '200':
+          {
+            description: Pedido atualizado,
+            content: { application/json: { schema: { $ref: '#/components/schemas/SwapRequest' } } },
+          }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+  /audit:
+    get:
+      tags: [Histórico]
+      operationId: listAudit
+      summary: Alterações, da mais recente para a mais antiga
+      parameters:
+        - { name: group, in: query, schema: { enum: ['', shift, week, swap, catalog, rules] } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+        - {
+            name: limit,
+            in: query,
+            schema: { type: integer, minimum: 1, maximum: 200, default: 50 },
+          }
+      responses:
+        '200':
+          description: Página do histórico
+          content:
+            application/json: { schema: { $ref: '#/components/schemas/AuditPage' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /today:
+    get:
+      tags: [Painel e relatórios]
+      operationId: getToday
+      x-so-no: servidor
+      summary: Quem trabalha agora, quem entra em seguida e onde falta gente
+      description: Só no servidor. Conta semanas publicadas e fechadas, no fuso da operação.
+      parameters:
+        - { name: unitId, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Painel do dia
+          content: { application/json: { schema: { $ref: '#/components/schemas/Today' } } }
+        '403': { $ref: '#/components/responses/Error' }
+  /reports/hours:
+    get:
+      tags: [Painel e relatórios]
+      operationId: getHours
+      x-so-no: servidor
+      summary: 'Horas por funcionário no período: total e noturnas'
+      description: Só no servidor. Rascunhos não contam.
+      parameters: &periodo
+        - { name: from, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: to, in: query, required: true, schema: { $ref: '#/components/schemas/Date' } }
+        - { name: sectorId, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Uma linha por funcionário
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/HoursRow' } }
+        '403': { $ref: '#/components/responses/Error' }
+  /reports/hours.csv:
+    get:
+      tags: [Painel e relatórios]
+      operationId: getHoursCsv
+      x-so-no: servidor
+      summary: O mesmo relatório em CSV
+      description: Só no servidor.
+      parameters: *periodo
+      responses:
+        '200':
+          description: CSV com ponto e vírgula, em UTF-8
+          content: { text/csv: { schema: { type: string } } }
+        '403': { $ref: '#/components/responses/Error' }
+components:
+  securitySchemes:
+    session: { type: http, scheme: bearer }
+  parameters:
+    Id: { name: id, in: path, required: true, schema: { type: string } }
+    Collection:
+      name: collection
+      in: path
+      required: true
+      schema: { enum: [units, sectors, posts, skills, employees, shifts, needs] }
+  requestBodies:
+    Record:
+      required: true
+      description: O cadastro da coleção, sem `id`.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Record' } } }
+    Week:
+      required: true
+      description: As semanas, com a versão que a pessoa estava vendo.
+      content: { application/json: { schema: { $ref: '#/components/schemas/WeekTransition' } } }
+    Refresh:
+      required: true
+      content: { application/json: { schema: { $ref: '#/components/schemas/RefreshRequest' } } }
+  responses:
+    Record:
+      description: Cadastro gravado
+      content: { application/json: { schema: { $ref: '#/components/schemas/Record' } } }
+    Error:
+      description: Recusado. O código diz o motivo.
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Date: { type: string, format: date }
+    Time: { type: string, pattern: "^\\d{2}:\\d{2}$" }
+    Ids: { type: array, items: { type: string } }
+    Weekdays:
+      {
+        type: array,
+        description: 0 é domingo e 6 é sábado,
+        items: { type: integer, minimum: 0, maximum: 6 },
+      }
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code:
+          enum:
+            [
+              unauthorized,
+              bad_credentials,
+              forbidden,
+              not_found,
+              invalid,
+              in_use,
+              week_closed,
+              week_not_draft,
+              week_not_published,
+              version_conflict,
+              has_blocks,
+              swap_open,
+              swap_past,
+              swap_stale,
+              swap_transition,
+              internal,
+              simulated,
+            ]
+        detail: { type: string, description: Explicação em português }
+        errors:
+          type: array
+          description: Campos inválidos
+          items:
+            type: object
+            required: [field, message]
+            properties: { field: { type: string }, message: { type: string } }
+        violations: { type: array, items: { $ref: '#/components/schemas/Violation' } }
+    Credentials:
+      type: object
+      required: [email, password]
+      properties: { email: { type: string }, password: { type: string } }
+    RefreshRequest:
+      type: object
+      required: [refreshToken]
+      properties: { refreshToken: { type: string } }
+    Session:
+      type: object
+      required: [token, refreshToken, expiresIn, user]
+      properties:
+        token: { type: string, description: Token de acesso }
+        refreshToken: { type: string }
+        expiresIn: { type: integer, description: Segundos até o token de acesso vencer }
+        user: { $ref: '#/components/schemas/SessionUser' }
+    DemoAccount:
+      type: object
+      required: [id, email, name, role, sectorName]
+      properties:
+        id: { type: string }
+        email: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        sectorName: { type: [string, 'null'] }
+    Role: { enum: [admin, manager, employee] }
+    SessionUser:
+      type: object
+      required: [id, name, role, sectorId, sectorIds, employeeId]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+        sectorId: { type: [string, 'null'], description: O primeiro de `sectorIds` }
+        sectorIds: { $ref: '#/components/schemas/Ids' }
+        employeeId: { type: [string, 'null'] }
+    Catalog:
+      type: object
+      required: [units, sectors, posts, skills, employees, shifts, needs, rules]
+      properties:
+        units: { type: array, items: { $ref: '#/components/schemas/Unit' } }
+        sectors: { type: array, items: { $ref: '#/components/schemas/Sector' } }
+        posts: { type: array, items: { $ref: '#/components/schemas/Post' } }
+        skills: { type: array, items: { $ref: '#/components/schemas/Skill' } }
+        employees: { type: array, items: { $ref: '#/components/schemas/Employee' } }
+        shifts: { type: array, items: { $ref: '#/components/schemas/ShiftTemplate' } }
+        needs: { type: array, items: { $ref: '#/components/schemas/CoverageNeed' } }
+        rules: { type: array, items: { $ref: '#/components/schemas/RuleSetting' } }
+    Record:
+      anyOf:
+        - $ref: '#/components/schemas/Unit'
+        - $ref: '#/components/schemas/Sector'
+        - $ref: '#/components/schemas/Post'
+        - $ref: '#/components/schemas/Skill'
+        - $ref: '#/components/schemas/Employee'
+        - $ref: '#/components/schemas/ShiftTemplate'
+        - $ref: '#/components/schemas/CoverageNeed'
+    Unit:
+      type: object
+      required: [name, kind, city, nightStart, nightEnd]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { enum: [garage, hospital, store, other] }
+        city: { type: string }
+        nightStart: { $ref: '#/components/schemas/Time' }
+        nightEnd: { $ref: '#/components/schemas/Time' }
+    Sector:
+      type: object
+      required: [name, unitId]
+      properties: { id: { type: string }, name: { type: string }, unitId: { type: string } }
+    Skill:
+      type: object
+      required: [name]
+      properties: { id: { type: string }, name: { type: string } }
+    Post:
+      type: object
+      required: [name, sectorId, requiredSkillIds]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        sectorId: { type: string }
+        requiredSkillIds: { $ref: '#/components/schemas/Ids' }
+    Employee:
+      type: object
+      required:
+        [name, role, sectorId, defaultPostId, weeklyHours, skillIds, fixedDaysOff, unavailabilities]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        role: { type: string }
+        sectorId: { type: string }
+        defaultPostId: { type: string }
+        weeklyHours: { type: number }
+        skillIds: { $ref: '#/components/schemas/Ids' }
+        fixedDaysOff: { $ref: '#/components/schemas/Weekdays' }
+        unavailabilities: { type: array, items: { $ref: '#/components/schemas/Unavailability' } }
+    Unavailability:
+      type: object
+      description: Período bloqueado. O motivo não é aceito nem guardado.
+      additionalProperties: false
+      required: [id, from, to]
+      properties:
+        id: { type: string }
+        from: { $ref: '#/components/schemas/Date' }
+        to: { $ref: '#/components/schemas/Date' }
+    ShiftTemplate:
+      type: object
+      required: [name, code, start, end, breakMinutes, color]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        code: { type: string, maxLength: 3 }
+        start: { $ref: '#/components/schemas/Time' }
+        end:
+          description: Menor ou igual ao início, o turno termina no dia seguinte
+          allOf: [{ $ref: '#/components/schemas/Time' }]
+        breakMinutes: { type: integer, minimum: 0 }
+        color: { enum: [mustard, terracotta, slate, moss, plum, teal] }
+    CoverageNeed:
+      type: object
+      required: [postId, shiftId, weekdays, quantity, skillIds]
+      properties:
+        id: { type: string }
+        postId: { type: string }
+        shiftId: { type: string }
+        weekdays: { $ref: '#/components/schemas/Weekdays' }
+        quantity: { type: integer, minimum: 1 }
+        skillIds: { $ref: '#/components/schemas/Ids' }
+    RuleSetting:
+      type: object
+      required: [rule, unitId, enabled, severity, value]
+      properties:
+        rule:
+          {
+            enum:
+              [minRest, weeklyRest, maxWeeklyHours, maxConsecutiveDays, requiredSkill, unavailable],
+          }
+        unitId: { type: string }
+        enabled: { type: boolean }
+        severity: { enum: [block, warn] }
+        value: { type: [number, 'null'], description: Horas ou dias; nulo nas regras sem parâmetro }
+    Assignment:
+      type: object
+      required: [id, employeeId, date, shiftId, postId]
+      properties:
+        id: { type: string }
+        employeeId: { type: string }
+        date: { $ref: '#/components/schemas/Date' }
+        shiftId: { type: string }
+        postId: { type: string }
+    WeekSchedule:
+      type: object
+      required: [sectorId, weekStart, status, version]
+      properties:
+        sectorId: { type: string }
+        weekStart: { $ref: '#/components/schemas/Date' }
+        status: { enum: [draft, published, closed] }
+        version: { type: integer, description: Sobe a cada mudança na semana }
+    WeekRef:
+      type: object
+      required: [sectorId, weekStart, version]
+      properties:
+        sectorId: { type: string }
+        weekStart: { $ref: '#/components/schemas/Date' }
+        version:
+          type: [integer, 'null']
+          description: A versão lida; nula se a semana ainda não tem registro
+    ScheduleResponse:
+      type: object
+      required: [assignments, weeks]
+      properties:
+        assignments: { type: array, items: { $ref: '#/components/schemas/Assignment' } }
+        weeks: { type: array, items: { $ref: '#/components/schemas/WeekSchedule' } }
+    ChangeSet:
+      type: object
+      required: [upserts, removals, weeks]
+      properties:
+        upserts: { type: array, items: { $ref: '#/components/schemas/Assignment' } }
+        removals: { $ref: '#/components/schemas/Ids' }
+        weeks: { type: array, items: { $ref: '#/components/schemas/WeekRef' } }
+    ChangePreview:
+      type: object
+      required: [upserts, removals]
+      properties:
+        upserts: { type: array, items: { $ref: '#/components/schemas/Assignment' } }
+        removals: { $ref: '#/components/schemas/Ids' }
+    ChangeResult:
+      type: object
+      required: [weeks, violations]
+      properties:
+        weeks: { type: array, items: { $ref: '#/components/schemas/WeekSchedule' } }
+        violations: { type: array, items: { $ref: '#/components/schemas/Violation' } }
+    ChangeCheck:
+      type: object
+      required: [allowed, violations]
+      properties:
+        allowed: { type: boolean }
+        violations: { type: array, items: { $ref: '#/components/schemas/Violation' } }
+    WeekTransition:
+      type: object
+      required: [weeks]
+      properties:
+        weeks: { type: array, minItems: 1, items: { $ref: '#/components/schemas/WeekRef' } }
+    WeeksResult:
+      type: object
+      required: [weeks]
+      properties:
+        weeks: { type: array, items: { $ref: '#/components/schemas/WeekSchedule' } }
+    Violation:
+      type: object
+      description: Campos que não se aplicam à regra ficam de fora.
+      required: [key, rule, severity, employeeId, date, assignmentIds, excess]
+      properties:
+        key:
+          { type: string, description: Identifica o mesmo problema antes e depois de uma mudança }
+        rule:
+          enum:
+            - minRest
+            - weeklyRest
+            - maxWeeklyHours
+            - maxConsecutiveDays
+            - requiredSkill
+            - unavailable
+            - overlap
+        severity: { enum: [block, warn] }
+        employeeId: { type: string }
+        date: { $ref: '#/components/schemas/Date' }
+        otherDate: { $ref: '#/components/schemas/Date' }
+        assignmentIds: { $ref: '#/components/schemas/Ids' }
+        excess: { type: integer, description: Quanto passou do limite }
+        actual: { type: integer, description: Minutos ou dias medidos }
+        limit: { type: integer, description: 'O limite, na mesma unidade' }
+        missingSkillIds: { $ref: '#/components/schemas/Ids' }
+        message: { type: string, description: 'Explicação em português, só no servidor' }
+    DayCoverage:
+      type: object
+      required: [date, shifts]
+      properties:
+        date: { $ref: '#/components/schemas/Date' }
+        shifts: { type: array, items: { $ref: '#/components/schemas/ShiftCoverage' } }
+    ShiftCoverage:
+      type: object
+      required: [shiftId, needed, filled, missing, extra, needs]
+      properties:
+        shiftId: { type: string }
+        needed: { type: integer }
+        filled: { type: integer, description: A sobra de um posto não esconde a falta de outro }
+        missing: { type: integer }
+        extra: { type: integer }
+        needs: { type: array, items: { $ref: '#/components/schemas/NeedCoverage' } }
+    NeedCoverage:
+      type: object
+      required: [needId, postId, quantity, scheduled]
+      properties:
+        needId: { type: string }
+        postId: { type: string }
+        quantity: { type: integer }
+        scheduled: { type: integer }
+    NewSwap:
+      type: object
+      required: [type, assignmentId, colleagueAssignmentId]
+      properties:
+        type: { enum: [swap, offer] }
+        assignmentId: { type: string }
+        colleagueAssignmentId: { type: [string, 'null'] }
+    SwapRequest:
+      type: object
+      required:
+        [id, type, requesterId, assignment, colleagueId, colleagueAssignment, status, createdAt]
+      properties:
+        id: { type: string }
+        type: { enum: [swap, offer] }
+        requesterId: { type: string }
+        assignment: { $ref: '#/components/schemas/Assignment' }
+        colleagueId: { type: [string, 'null'] }
+        colleagueAssignment:
+          { anyOf: [{ $ref: '#/components/schemas/Assignment' }, { type: 'null' }] }
+        status: { enum: [pending, accepted, approved, rejected, declined, cancelled] }
+        createdAt: { type: string, format: date-time }
+    AuditEntry:
+      type: object
+      required: [id, at, actorName, action, sectorId, subject, detail, date, before, after]
+      properties:
+        id: { type: string }
+        at: { type: string, format: date-time }
+        actorName: { type: string }
+        action:
+          enum:
+            - shift.assigned
+            - shift.removed
+            - shift.changed
+            - week.published
+            - week.closed
+            - swap.requested
+            - swap.accepted
+            - swap.declined
+            - swap.cancelled
+            - swap.approved
+            - swap.rejected
+            - catalog.created
+            - catalog.updated
+            - catalog.deleted
+            - rules.updated
+        sectorId: { type: [string, 'null'] }
+        subject: { type: string }
+        detail: { type: string }
+        date: { anyOf: [{ $ref: '#/components/schemas/Date' }, { type: 'null' }] }
+        before: { type: [object, array, 'null'], description: Valores antigos; nulo no simulador }
+        after: { type: [object, array, 'null'], description: Valores novos; nulo no simulador }
+    AuditPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/AuditEntry' } }
+        total: { type: integer }
+    Today:
+      type: object
+      required: [now, timeZone, date, working, nextStart, next, gaps]
+      properties:
+        now: { type: string, format: date-time }
+        timeZone: { type: string, examples: [America/Sao_Paulo] }
+        date: { $ref: '#/components/schemas/Date' }
+        working: { type: array, items: { $ref: '#/components/schemas/Presence' } }
+        nextStart: { type: [string, 'null'], format: date-time }
+        next: { type: array, items: { $ref: '#/components/schemas/Presence' } }
+        gaps: { type: array, items: { $ref: '#/components/schemas/CoverageGap' } }
+    Presence:
+      type: object
+      required: [assignmentId, employeeId, employeeName, postName, shiftName, start, end]
+      properties:
+        assignmentId: { type: string }
+        employeeId: { type: string }
+        employeeName: { type: string }
+        postName: { type: string }
+        shiftName: { type: string }
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+    CoverageGap:
+      type: object
+      required: [shiftId, shiftName, postId, postName, needed, scheduled]
+      properties:
+        shiftId: { type: string }
+        shiftName: { type: string }
+        postId: { type: string }
+        postName: { type: string }
+        needed: { type: integer }
+        scheduled: { type: integer }
+    HoursRow:
+      type: object
+      required:
+        [employeeId, employeeName, role, sectorId, sectorName, shifts, workedMinutes, nightMinutes]
+      properties:
+        employeeId: { type: string }
+        employeeName: { type: string }
+        role: { type: string }
+        sectorId: { type: string }
+        sectorName: { type: string }
+        shifts: { type: integer }
+        workedMinutes: { type: integer }
+        nightMinutes: { type: integer }

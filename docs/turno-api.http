@@ -1,0 +1,119 @@
+### Turno API. Abra no VS Code com a extensão REST Client.
+### Entre primeiro; as outras requisições usam os tokens da resposta.
+### Troque @semana por uma segunda-feira: o rascunho da demonstração fica duas semanas à frente.
+
+@api = http://localhost:8080/api
+@senha = turno-demo
+@semana = 2027-01-11
+@de = 2027-01-04
+@ate = 2027-01-10
+@setor = norte-operacao
+
+### Gestora
+# @name gestora
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "gestora.norte@turno.example", "password": "{{senha}}" }
+
+### Administrador
+# @name admin
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "admin@turno.example", "password": "{{senha}}" }
+
+### Funcionário
+# @name caio
+POST {{api}}/auth/login
+Content-Type: application/json
+
+{ "email": "caio.nogueira@turno.example", "password": "{{senha}}" }
+
+### Renovar os tokens (cada token de renovação vale uma vez)
+POST {{api}}/auth/refresh
+Content-Type: application/json
+
+{ "refreshToken": "{{admin.response.body.refreshToken}}" }
+
+### Funcionários, com busca, ordenação e página
+GET {{api}}/employees?q=motorista&sort=name,asc&size=5&page=0
+Authorization: Bearer {{admin.response.body.token}}
+
+### Escala do período. Anote a versão da semana em weeks
+# @name escala
+GET {{api}}/schedule?from={{semana}}&to={{semana}}
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Pendências do rascunho
+GET {{api}}/schedule/issues?sectorId={{setor}}&weekStart={{semana}}
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Cobertura da semana
+GET {{api}}/schedule/coverage?sectorId={{setor}}&weekStart={{semana}}
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Validar sem gravar: uma tarde antes de uma manhã deixa 8h de descanso
+POST {{api}}/schedule/validate
+Authorization: Bearer {{gestora.response.body.token}}
+Content-Type: application/json
+
+{
+  "upserts": [
+    {
+      "id": "a-norte-operacao-01-{{semana}}",
+      "employeeId": "norte-operacao-01",
+      "date": "{{semana}}",
+      "shiftId": "tarde",
+      "postId": "norte-patio"
+    }
+  ],
+  "removals": []
+}
+
+### Gravar. Envie duas vezes com turnos diferentes e a mesma versão para ver o 409
+POST {{api}}/schedule/changes
+Authorization: Bearer {{gestora.response.body.token}}
+Content-Type: application/json
+
+{
+  "upserts": [],
+  "removals": ["a-norte-operacao-02-{{semana}}"],
+  "weeks": [{ "sectorId": "{{setor}}", "weekStart": "{{semana}}", "version": 0 }]
+}
+
+### Publicar: recusado enquanto houver bloqueio
+POST {{api}}/schedule/publish
+Authorization: Bearer {{gestora.response.body.token}}
+Content-Type: application/json
+
+{ "weeks": [{ "sectorId": "{{setor}}", "weekStart": "{{semana}}", "version": 1 }] }
+
+### Trocas que a gestora vê
+# @name trocas
+GET {{api}}/swaps
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Aprovar a primeira
+POST {{api}}/swaps/{{trocas.response.body.$[0].id}}/approve
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Painel do dia
+GET {{api}}/today?unitId=norte
+Authorization: Bearer {{admin.response.body.token}}
+
+### Horas por funcionário
+GET {{api}}/reports/hours?from={{de}}&to={{ate}}&sectorId={{setor}}
+Authorization: Bearer {{gestora.response.body.token}}
+
+### O mesmo em CSV
+GET {{api}}/reports/hours.csv?from={{de}}&to={{ate}}
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Auditoria: só gestor e administrador
+GET {{api}}/audit?group=shift&limit=20
+Authorization: Bearer {{gestora.response.body.token}}
+
+### Recusado com 403: funcionário não vê o relatório
+GET {{api}}/reports/hours?from={{de}}&to={{ate}}
+Authorization: Bearer {{caio.response.body.token}}
