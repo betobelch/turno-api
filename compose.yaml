@@ -1,0 +1,34 @@
+# docker compose up --build: API e PostgreSQL com a empresa de demonstração.
+# Para recriar os dados em torno do dia de hoje: docker compose down -v
+services:
+  banco:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: turno
+      POSTGRES_USER: turno
+      # Banco local de demonstração, acessível só deste computador.
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-turno}
+    ports: ['127.0.0.1:5432:5432']
+    volumes: ['dados:/var/lib/postgresql']
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U turno -d turno']
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build: .
+    environment:
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-demo}
+      DB_URL: jdbc:postgresql://banco:5432/turno
+      DB_USER: turno
+      DB_PASSWORD: ${DB_PASSWORD:-turno}
+      # Vazio, o perfil demo sorteia um segredo a cada partida.
+      JWT_SECRET:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:4200}
+    ports: ['127.0.0.1:8080:8080']
+    depends_on:
+      banco: { condition: service_healthy }
+
+volumes:
+  dados:

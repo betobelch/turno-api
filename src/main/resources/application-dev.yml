@@ -1,0 +1,14 @@
+# Só para o computador de quem desenvolve. Os valores apontam para o PostgreSQL do Docker Compose.
+# O segredo do JWT não tem valor padrão nem aqui: veja .env.example.
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/turno}
+    username: ${DB_USER:turno}
+    password: ${DB_PASSWORD:turno}
+turno:
+  cors-origens: ${CORS_ORIGINS:http://localhost:4200}
+logging:
+  level:
+    io.github.betobelch.turno: debug
+  pattern:
+    correlation: '[%X{correlationId:-}] '

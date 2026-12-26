@@ -1,0 +1,12 @@
+# Carrega a empresa fictícia quando o banco está vazio. Nunca use junto com dados reais.
+turno:
+  demo:
+    senha: turno-demo
+  cors-origens: ${CORS_ORIGINS:http://localhost:4200}
+  jwt:
+    # Sem JWT_SECRET, cada partida sorteia um segredo: reiniciar a demonstração encerra as sessões.
+    segredo: ${JWT_SECRET:${random.uuid}${random.uuid}}
+logging:
+  structured:
+    format:
+      console: ecs

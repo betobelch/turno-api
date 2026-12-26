@@ -1,0 +1,61 @@
+spring:
+  application:
+    name: turno-api
+  profiles:
+    default: dev
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+          batch_size: 50
+        order_inserts: true
+        order_updates: true
+        default_batch_fetch_size: 100
+  jackson:
+    deserialization:
+      # Campo desconhecido é recusado. É assim que o motivo de um afastamento não entra.
+      fail-on-unknown-properties: true
+  mvc:
+    problemdetails:
+      enabled: true
+  data:
+    web:
+      pageable:
+        max-page-size: 200
+server:
+  shutdown: graceful
+  error:
+    include-message: never
+logging:
+  level:
+    # As recusas do banco viram 409 ou 422. A mensagem do driver traz os valores, que não devem ir para o log.
+    org.hibernate.orm.jdbc.error: off
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+springdoc:
+  swagger-ui:
+    path: /swagger-ui
+  default-produces-media-type: application/json
+turno:
+  fuso: ${TURNO_FUSO:America/Sao_Paulo}
+  cors-origens: ${CORS_ORIGINS:}
+  jwt:
+    segredo: ${JWT_SECRET}
+    duracao: ${JWT_DURACAO:15m}
+    renovacao: ${JWT_RENOVACAO:7d}

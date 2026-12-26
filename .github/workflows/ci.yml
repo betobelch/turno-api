@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      # Formatação, estilo, testes unitários, cobertura do domínio e integração com Testcontainers.
+      - run: ./mvnw -B verify
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cobertura
+          path: target/site/jacoco
+
+  imagem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker compose up --build --wait --wait-timeout 180
+      - name: A demonstração responde
+        run: |
+          curl -fsS http://localhost:8080/actuator/health
+          curl -fsS http://localhost:8080/api/auth/login -H 'Content-Type: application/json' \
+            -d '{"email":"admin@turno.example","password":"turno-demo"}' | grep -q '"role":"admin"'
+          test "$(docker compose exec -T api id -un)" = turno
+      - if: failure()
+        run: docker compose logs
