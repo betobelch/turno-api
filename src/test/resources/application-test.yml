@@ -1,0 +1,17 @@
+# Sem TESTES_DB_URL, os testes sobem um PostgreSQL com o Testcontainers.
+spring:
+  datasource:
+    url: ${TESTES_DB_URL:}
+    username: turno
+    password: turno
+turno:
+  cors-origens: http://localhost:4200
+  jwt:
+    # Um segredo novo a cada execução: nenhum fica no repositório.
+    segredo: ${random.uuid}${random.uuid}
+logging:
+  structured:
+    format:
+      console: ''
+  level:
+    root: warn
